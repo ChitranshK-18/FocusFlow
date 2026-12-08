@@ -55,6 +55,22 @@ function getDomain(url) {
   }
 }
 
+function domainMatches(domain, configuredDomain) {
+  const cleanDomain = String(domain || "").toLowerCase().replace(/^www\./, "");
+  const cleanConfigured = String(configuredDomain || "").toLowerCase().trim().replace(/^https?:\/\//, "").replace(/^www\./, "").split("/")[0];
+  return Boolean(cleanConfigured) && (cleanDomain === cleanConfigured || cleanDomain.endsWith(`.${cleanConfigured}`));
+}
+
+async function getWebsiteCategory(domain) {
+  const settings = await chrome.storage.local.get(["productiveSites", "distractingSites"]);
+  const productiveSites = settings.productiveSites || ["leetcode.com", "github.com", "stackoverflow.com", "developer.mozilla.org", "react.dev", "vite.dev", "chatgpt.com", "localhost"];
+  const distractingSites = settings.distractingSites || ["youtube.com", "instagram.com", "facebook.com", "twitter.com", "x.com"];
+
+  if (productiveSites.some((site) => domainMatches(domain, site))) return "Productive";
+  if (distractingSites.some((site) => domainMatches(domain, site))) return "Distraction";
+  return "Other";
+}
+
 /* =========================================
    TRACKING SETTING
 ========================================= */
@@ -153,73 +169,46 @@ async function saveCurrentTime() {
     [USAGE_DATA_KEY]: usageData
   });
 
-  /* -----------------------------------------
-     SYNC USAGE WITH BACKEND
-  ----------------------------------------- */
-
-  try {
-    const response = await fetch(
-      `${BACKEND_URL}/api/usage`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify({
-          domain: state.domain,
-          duration: timeSpent,
-          category: "Uncategorized",
-          timestamp: new Date(now).toISOString()
-        })
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error(
-        `Usage API returned ${response.status}`
-      );
-    }
-
-    console.log(
-      "FocusFlow usage synced:",
-      state.domain,
-      Math.round(timeSpent / 1000),
-      "seconds"
-    );
-  } catch (error) {
-    console.error(
-      "FocusFlow usage sync failed:",
-      error.message
-    );
-  }
-
-  /* -----------------------------------------
-     UPDATE LAST VISITED TIME
-  ----------------------------------------- */
-
-  const visitData = await chrome.storage.local.get(
-    LAST_VISIT_KEY
-  );
-
-  const lastVisitByDomain =
-    visitData[LAST_VISIT_KEY] || {};
-
-  lastVisitByDomain[state.domain] = now;
-
-  await chrome.storage.local.set({
-    [LAST_VISIT_KEY]: lastVisitByDomain
-  });
-
-  /* -----------------------------------------
-     RESET SESSION TIMER
-  ----------------------------------------- */
-
+  // Commit the interval locally before attempting the network request.
+  // This keeps tracking accurate even when the backend is offline.
   await chrome.storage.session.set({
     [TRACKING_STATE_KEY]: {
       ...state,
       startTime: now
     }
   });
+
+  const visitData = await chrome.storage.local.get(LAST_VISIT_KEY);
+  const lastVisitByDomain = visitData[LAST_VISIT_KEY] || {};
+  lastVisitByDomain[state.domain] = now;
+  await chrome.storage.local.set({ [LAST_VISIT_KEY]: lastVisitByDomain });
+
+  /* -----------------------------------------
+     SYNC USAGE WITH BACKEND (BEST EFFORT)
+  ----------------------------------------- */
+
+  try {
+    const response = await fetch(`${BACKEND_URL}/api/usage`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(5000),
+      body: JSON.stringify({
+        domain: state.domain,
+        duration: timeSpent,
+        category: await getWebsiteCategory(state.domain),
+        timestamp: new Date(now).toISOString()
+      })
+    });
+
+    if (!response.ok) {
+      throw new Error(`Usage API returned ${response.status}`);
+    }
+
+    console.log("FocusFlow usage synced:", state.domain, Math.round(timeSpent / 1000), "seconds");
+  } catch (error) {
+    // Local tracking remains available and is shown live on the dashboard.
+    console.warn("FocusFlow usage sync deferred:", error.message);
+  }
 }
 
 /* =========================================
@@ -870,6 +859,34 @@ chrome.storage.onChanged.addListener(
 
 chrome.runtime.onMessage.addListener(
   (message, sender, sendResponse) => {
+    if (message.type === "getLiveUsageData") {
+      (async () => {
+        await ensureToday();
+        const [localData, sessionData, trackingEnabled] = await Promise.all([
+          chrome.storage.local.get([USAGE_DATA_KEY, "productiveSites", "distractingSites"]),
+          chrome.storage.session.get(TRACKING_STATE_KEY),
+          isTrackingEnabled()
+        ]);
+        const state = sessionData[TRACKING_STATE_KEY];
+        const activeElapsedMs = trackingEnabled && state?.domain && state?.startTime
+          ? Math.max(0, Date.now() - state.startTime)
+          : 0;
+
+        sendResponse({
+          usageData: localData[USAGE_DATA_KEY] || {},
+          activeDomain: activeElapsedMs ? state.domain : null,
+          activeElapsedMs,
+          productiveSites: localData.productiveSites || ["leetcode.com", "github.com", "stackoverflow.com", "developer.mozilla.org", "react.dev", "vite.dev", "chatgpt.com", "localhost"],
+          distractingSites: localData.distractingSites || ["youtube.com", "instagram.com", "facebook.com", "twitter.com", "x.com"],
+          trackingEnabled
+        });
+      })().catch((error) => {
+        console.error("FocusFlow live usage request failed:", error);
+        sendResponse({ error: error.message });
+      });
+      return true;
+    }
+
     if (message.type === "getUsageData") {
       (async () => {
         const trackingEnabled = await isTrackingEnabled();

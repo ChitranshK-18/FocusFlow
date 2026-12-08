@@ -50,20 +50,39 @@ function getSiteName(domain) {
     .replace(/^\w/, (c) => c.toUpperCase());
 }
 
+function domainMatches(domain, site) {
+  const cleanDomain = String(domain || "").toLowerCase().replace(/^www\./, "");
+  const cleanSite = String(site || "").toLowerCase().replace(/^www\./, "");
+  return cleanDomain === cleanSite || cleanDomain.endsWith(`.${cleanSite}`);
+}
+
 function getCategory(domain) {
   if (!domain) return "Other";
-
-  const clean = domain.toLowerCase();
-
-  if (PRODUCTIVE_SITES.some((site) => clean.includes(site))) {
-    return "Productive";
-  }
-
-  if (DISTRACTION_SITES.some((site) => clean.includes(site))) {
-    return "Distraction";
-  }
-
+  if (PRODUCTIVE_SITES.some((site) => domainMatches(domain, site))) return "Productive";
+  if (DISTRACTION_SITES.some((site) => domainMatches(domain, site))) return "Distraction";
   return "Other";
+}
+
+function requestExtensionUsage() {
+  return new Promise((resolve) => {
+    const requestId = `focusflow-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener("message", onMessage);
+      window.clearTimeout(timeoutId);
+      resolve(value);
+    };
+    const onMessage = (event) => {
+      if (event.source !== window || event.origin !== window.location.origin) return;
+      if (event.data?.type !== "FOCUSFLOW_USAGE_RESPONSE" || event.data.requestId !== requestId) return;
+      finish(Array.isArray(event.data.records) ? event.data.records : null);
+    };
+    window.addEventListener("message", onMessage);
+    const timeoutId = window.setTimeout(() => finish(null), 1200);
+    window.postMessage({ type: "FOCUSFLOW_REQUEST_USAGE", requestId }, window.location.origin);
+  });
 }
 
 function getGreeting() {
@@ -231,18 +250,24 @@ function App() {
 
   async function fetchUsage() {
     try {
-      const response = await fetch(API_URL);
-
-      if (!response.ok) {
-        throw new Error("Failed to fetch usage");
+      // Today's view reads directly from the installed extension first.
+      // This keeps the dashboard live even while the cloud API is unavailable.
+      if (range === "Today") {
+        const extensionRecords = await requestExtensionUsage();
+        if (extensionRecords !== null) {
+          setUsage(extensionRecords);
+          setLoading(false);
+          return;
+        }
       }
 
+      const response = await fetch(API_URL, { cache: "no-store" });
+      if (!response.ok) throw new Error(`Usage API returned ${response.status}`);
       const data = await response.json();
-
       setUsage(Array.isArray(data) ? data : []);
-      setLoading(false);
     } catch (error) {
       console.error("FocusFlow usage:", error);
+    } finally {
       setLoading(false);
     }
   }
@@ -265,19 +290,20 @@ function App() {
   }
 
   useEffect(() => {
-    const loadDashboardData = () => {
-      void fetchUsage();
-      void fetchTimetable();
-    };
+    const loadUsage = () => void fetchUsage();
+    const loadTimetable = () => void fetchTimetable();
 
-    const initialLoad = window.setTimeout(loadDashboardData, 0);
-    const interval = setInterval(loadDashboardData, 10000);
+    loadUsage();
+    loadTimetable();
+
+    const usageInterval = window.setInterval(loadUsage, range === "Today" ? 3000 : 10000);
+    const timetableInterval = window.setInterval(loadTimetable, 30000);
 
     return () => {
-      clearTimeout(initialLoad);
-      clearInterval(interval);
+      window.clearInterval(usageInterval);
+      window.clearInterval(timetableInterval);
     };
-  }, []);
+  }, [range]);
 
   const filteredUsage = useMemo(
     () => usage.filter((record) => isRecordInRange(record, range)),
@@ -294,7 +320,9 @@ function App() {
         grouped[record.domain] = {
           domain: record.domain,
           duration: 0,
-          category: getCategory(record.domain),
+          category: ["Productive", "Distraction", "Other"].includes(record.category)
+            ? record.category
+            : getCategory(record.domain),
           sessions: 0,
         };
       }
@@ -331,29 +359,15 @@ function App() {
       )
     : 0;
 
-  const focusScore =
-    totalTime > 0
-      ? Math.min(
-          100,
-          Math.round(
-            ((productiveTime +
-              Math.max(
-                totalTime - distractionTime - productiveTime,
-                0
-              ) *
-                0.5) /
-              totalTime) *
-              100
-          )
-        )
-      : 0;
+  const classifiedTime = productiveTime + distractionTime;
+  const focusScore = classifiedTime > 0
+    ? Math.round((productiveTime / classifiedTime) * 100)
+    : null;
+  const scoreForDisplay = focusScore ?? 0;
 
   const goalProgress =
     goal > 0
-      ? Math.min(
-          100,
-          Math.round((totalTime / 60000 / goal) * 100)
-        )
+      ? Math.min(100, Math.round((productiveTime / 60000 / goal) * 100))
       : 0;
 
   const productivityPercent =
@@ -659,11 +673,13 @@ function App() {
               <div className="focus-content">
                 <div>
                   <div className="focus-number">
-                    {focusScore}
+                    {focusScore === null ? "—" : focusScore}
                   </div>
 
                   <div className="focus-description">
-                    {focusScore >= 80
+                    {focusScore === null
+                      ? "Classify websites to calculate your score"
+                      : focusScore >= 80
                       ? "Excellent focus"
                       : focusScore >= 60
                       ? "Solid focus"
@@ -674,24 +690,23 @@ function App() {
                 <div
                   className="score-ring"
                   style={{
-                    "--progress": `${focusScore * 3.6}deg`,
+                    "--progress": `${scoreForDisplay * 3.6}deg`,
                   }}
                 >
-                  <div>{focusScore}%</div>
+                  <div>{focusScore === null ? "—" : `${focusScore}%`}</div>
                 </div>
               </div>
 
               <div className="score-line">
                 <span
                   style={{
-                    width: `${focusScore}%`,
+                    width: `${scoreForDisplay}%`,
                   }}
                 ></span>
               </div>
 
               <p className="card-description">
-                Your focus score is calculated from productive
-                activity and overall time distribution.
+                Your score compares productive time with distracting time. Unclassified websites are excluded.
               </p>
             </article>
 

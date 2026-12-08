@@ -10,7 +10,15 @@ const DEFAULT_PRODUCTIVE = [
 
   "stackoverflow.com",
 
-  "developer.mozilla.org"
+  "developer.mozilla.org",
+
+  "react.dev",
+
+  "vite.dev",
+
+  "chatgpt.com",
+
+  "localhost"
 
 ];
 
