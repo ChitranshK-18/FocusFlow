@@ -77,7 +77,10 @@ function requestExtensionUsage() {
     const onMessage = (event) => {
       if (event.source !== window || event.origin !== window.location.origin) return;
       if (event.data?.type !== "FOCUSFLOW_USAGE_RESPONSE" || event.data.requestId !== requestId) return;
-      finish(Array.isArray(event.data.records) ? event.data.records : null);
+      finish({
+        records: Array.isArray(event.data.records) ? event.data.records : null,
+        trackingEnabled: event.data.trackingEnabled === true,
+      });
     };
     window.addEventListener("message", onMessage);
     const timeoutId = window.setTimeout(() => finish(null), 1200);
@@ -198,6 +201,7 @@ function App() {
 
   const [loading, setLoading] = useState(true);
   const [timetableLoading, setTimetableLoading] = useState(true);
+  const [extensionStatus, setExtensionStatus] = useState("Checking extension...");
 
   const [activeSection, setActiveSection] = useState("overview");
   const [mobileMenu, setMobileMenu] = useState(false);
@@ -253,11 +257,18 @@ function App() {
       // Today's view reads directly from the installed extension first.
       // This keeps the dashboard live even while the cloud API is unavailable.
       if (range === "Today") {
-        const extensionRecords = await requestExtensionUsage();
-        // An empty extension response is not authoritative: it can happen
-        // when the extension has just been installed, tracking has not yet
-        // recorded a visit, or its local store was reset. Fall through to
-        // the cloud API so previously synced MongoDB records remain visible.
+        const extensionResponse = await requestExtensionUsage();
+        if (extensionResponse) {
+          setExtensionStatus(
+            extensionResponse.trackingEnabled ? "Tracking activity" : "Tracking paused"
+          );
+        } else {
+          setExtensionStatus("Extension not connected");
+        }
+
+        // An empty extension response is not authoritative. Fall through to
+        // MongoDB so previously synced activity remains visible.
+        const extensionRecords = extensionResponse?.records;
         if (Array.isArray(extensionRecords) && extensionRecords.length > 0) {
           setUsage(extensionRecords);
           setLoading(false);
@@ -612,7 +623,7 @@ function App() {
 
             <div>
               <strong>FocusFlow Extension</strong>
-              <span>Tracking activity</span>
+              <span>{extensionStatus}</span>
             </div>
           </div>
 
