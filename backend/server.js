@@ -12,7 +12,41 @@ const app = express();
 const PORT = process.env.PORT || 3000;
 const MONGODB_URI = process.env.MONGODB_URI;
 
-app.use(cors());
+// ==============================
+// CORS
+// ==============================
+// Your Vercel origin (from the Console error) is:
+// https://focus-flow-sage-eight.vercel.app
+// Add this BEFORE all routes - which this location already is.
+
+const allowedOrigins = [
+  "https://focus-flow-sage-eight.vercel.app",
+  "http://localhost:5173",
+  "http://localhost:3000",
+];
+
+app.use(
+  cors({
+    origin: function (origin, callback) {
+      // No origin = curl / Postman / server-to-server - allow it
+      if (!origin) return callback(null, true);
+
+      if (
+        allowedOrigins.includes(origin) ||
+        origin.endsWith(".vercel.app") ||
+        origin.startsWith("chrome-extension://")
+      ) {
+        return callback(null, true);
+      }
+
+      return callback(new Error("Not allowed by CORS: " + origin));
+    },
+    credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
+
 app.use(express.json());
 
 // ==============================
@@ -189,7 +223,7 @@ app.get("/api/usage/summary", async (req, res) => {
 
     res.json(summary);
   } catch (error) {
-    console.error("Failed to generate summary:", error.message);
+    console.error("Failed to generate usage summary:", error.message);
 
     res.status(500).json({
       error: "Failed to generate usage summary",
