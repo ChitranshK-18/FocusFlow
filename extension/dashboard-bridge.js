@@ -16,7 +16,16 @@
     if (!request || request.type !== "FOCUSFLOW_REQUEST_USAGE") return;
 
     chrome.runtime.sendMessage({ type: "getLiveUsageData" }, (response) => {
-      if (chrome.runtime.lastError || !response || response.error) return;
+      if (chrome.runtime.lastError || !response || response.error) {
+        window.postMessage({
+          type: "FOCUSFLOW_USAGE_RESPONSE",
+          requestId: request.requestId,
+          records: null,
+          trackingEnabled: false,
+          error: chrome.runtime.lastError?.message || response?.error || "Extension unavailable"
+        }, window.location.origin);
+        return;
+      }
       const usageData = response.usageData || {};
       const productiveSites = response.productiveSites || [];
       const distractingSites = response.distractingSites || [];
