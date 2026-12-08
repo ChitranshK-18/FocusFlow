@@ -10,7 +10,7 @@
     "notifications"
   ],
   "host_permissions": [
-    "https://focusflow-backend-hn6a.onrender.com/*",
+    "https://focusflow-sx4z.onrender.com/*",
     "https://focus-flow-sage-eight.vercel.app/*"
   ],
   "background": {
