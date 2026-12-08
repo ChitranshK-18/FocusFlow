@@ -254,7 +254,11 @@ function App() {
       // This keeps the dashboard live even while the cloud API is unavailable.
       if (range === "Today") {
         const extensionRecords = await requestExtensionUsage();
-        if (extensionRecords !== null) {
+        // An empty extension response is not authoritative: it can happen
+        // when the extension has just been installed, tracking has not yet
+        // recorded a visit, or its local store was reset. Fall through to
+        // the cloud API so previously synced MongoDB records remain visible.
+        if (Array.isArray(extensionRecords) && extensionRecords.length > 0) {
           setUsage(extensionRecords);
           setLoading(false);
           return;
