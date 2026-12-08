@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import "./App.css";
 
 
-const API_BASE = "https://focusflow-backend-hn6a.onrender.com";
+const API_BASE = "https://focusflow-sx4z.onrender.com";
 const API_URL = `${API_BASE}/api/usage`;
 const TIMETABLE_API = `${API_BASE}/api/timetable`;
 
